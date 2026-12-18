@@ -1,0 +1,71 @@
+name: EnvGuard Environment Contract Gate
+author: Borea
+description: "Validate .env, Docker Compose, and Kubernetes contracts in CI without ever logging secret values."
+branding:
+  icon: lock
+  color: green
+inputs:
+  env-file:
+    description: Environment file to validate, relative to the checked-out repository
+    default: .env
+  schema:
+    description: .env.schema, .env.example or JSON contract path
+    default: .env.example
+  compose:
+    description: Optional docker-compose.yml path
+    default: ''
+  k8s:
+    description: Optional Kubernetes manifest or directory file path
+    default: ''
+  format:
+    description: text, json, markdown, sarif or annotations
+    default: annotations
+  production:
+    description: Treat the target environment as production
+    default: 'false'
+  output:
+    description: Write the report to this path instead of stdout
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.3.13'
+    - shell: bash
+      env:
+        ENV_FILE: ${{ inputs.env-file }}
+        SCHEMA: ${{ inputs.schema }}
+        COMPOSE: ${{ inputs.compose }}
+        K8S: ${{ inputs.k8s }}
+        FORMAT: ${{ inputs.format }}
+        PRODUCTION: ${{ inputs.production }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        set -eu
+        root="${GITHUB_WORKSPACE:-.}"
+        action_path="${GITHUB_ACTION_PATH:-.}"
+        env_file="${ENV_FILE:-${FILE:-${DOTENV:-.env}}}"
+        schema_file="${SCHEMA:-${CONTRACT:-.env.example}}"
+        fmt="${FORMAT:-annotations}"
+        compose_input="${COMPOSE:-}"
+        k8s_input="${K8S:-${KUBERNETES:-}}"
+        case "$env_file" in /*) env_path="$env_file" ;; *) env_path="$root/$env_file" ;; esac
+        args=(check "$env_path" --format "$fmt")
+        if [[ -n "$schema_file" ]]; then
+          case "$schema_file" in /*) schema_path="$schema_file" ;; *) schema_path="$root/$schema_file" ;; esac
+          if [[ -f "$schema_path" ]]; then args+=(--schema "$schema_path"); fi
+        fi
+        if [[ -n "$compose_input" ]]; then
+          case "$compose_input" in /*) compose_path="$compose_input" ;; *) compose_path="$root/$compose_input" ;; esac
+          if [[ -f "$compose_path" ]]; then args+=(--compose "$compose_path"); fi
+        fi
+        if [[ -n "$k8s_input" ]]; then
+          case "$k8s_input" in /*) k8s_path="$k8s_input" ;; *) k8s_path="$root/$k8s_input" ;; esac
+          if [[ -f "$k8s_path" ]]; then args+=(--k8s "$k8s_path"); fi
+        fi
+        if [[ "${PRODUCTION:-false}" == "true" ]]; then args+=(--production); fi
+        output_path="${OUTPUT:-}"
+        if [[ -n "$output_path" ]]; then args+=(-o "$output_path"); fi
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary "$GITHUB_STEP_SUMMARY"); fi
+        (cd "$action_path" && bun --no-env-file "$action_path/src/cli.ts" "${args[@]}")
